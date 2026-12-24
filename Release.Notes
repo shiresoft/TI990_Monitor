@@ -1,0 +1,17 @@
+Release Notes for TI 9900 ROM monitor
+
+0.1a	12/24/2026   Initial Release
+
+This release has only been tested on sim990.  It has not yet been run on
+actual TM990/101 hardware.
+
+No interrupt code has been tested as the sim990 is too different from the
+TM990/101 interrupt hardware.
+
+Breakpoints are fully manual.  That is, after hitting a breakpoint, it is
+necessary to "clear" the breakpoint manually before continuing.  Hopefully
+this will not be necessary once single stepping is implemented at some point.
+
+Known Bugs:
+Backspacing over an echoed control character (e.g. ^C) will only backspace
+one character rather than two.

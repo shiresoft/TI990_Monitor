@@ -1,0 +1,808 @@
+        UNL
+*
+* Copyright 2026 Shiresoft, Inc.
+*
+* Redistribution and use in source and binary forms, with or without
+* modification, are  permitted provided that the following conditions are met:
+*
+* 1. Redistributions of source code must retain the above copyright notice, this
+*    list of conditions and the following disclaimer.
+*
+* 2. Redistributions in binary form must reproduce the above copyright notice,
+*    this list of conditions and the following disclaimer in the documentation
+*    and/or other materials provided with the distribution.
+*
+* 3. Neither the name of the copyright holder nor the names of its contributors
+*    may be used to endorse or promote products derived from this software
+*    without specific prior written permission.
+*
+* THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+* AND ANY  EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+* IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+* DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+* FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+* DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+* SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+* CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+* OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+* OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+*
+        PAGE
+        COPY    'xop-numbers.asm'
+        COPY    'xop-set-vec.asm'
+*************************************************************
+*
+* MONITOR XOP INTERFACES
+*
+* DEFINES MACROS THAT MAKE IT EASIER TO INVOKE THE MONITOR'S
+* XOP INTERFACES.
+*
+* IPANIC    MACRO FOR INVOKING PANIC WHEN ENCOUNTERED
+* IGETXOPV  GET XOP VECTOR
+* ISETXOPV  SET XOP VECTOR
+* IGETINTV  GET INTERRUPT VECTOR
+* ISETINTV  SET INTERRUPT VECTOR
+* ISERBAUD  SET BAUD RATE
+* ISEROUT   OUTPUT A CHARACTER ON A SERIAL PORT
+* ISERGET   GET A CHARACTER FROM A SERIAL PORT
+* IOUTCH    OUTPUT A CHARACTER ON THE CONSOLE
+* IGETCH    GET A CHARACTER FROM THE CONSOLE
+* IGETCHNE  GET A CHARACTER FROM THE CONSOLE BUT DON'T ECHO
+* IGETLINE  GET A LINE FROM THE CONSOLE
+* IOUTSTR   OUTPUT A STRING ON THE CONSOLE
+* IOUTCRLF  OUTPUT A CR/LF ON THE CONSOLE
+* IOUTWPS   OUTPUT WP, PC AND ST REGISTERS ON CONSOLE
+* IOUTREGS  OUTPUT REGISTER LIST
+* IOUTHX1   OUTPUT A SINGLE HEX DIGIT
+* IOUTHX2   OUTPUT A 2 DIGIT HEX NUMBER
+* IOUTHEX   OUTPUT A 4 DIGIT HEX NUMBER
+* ISLEEP    WAIT FOR A SPECIFIED NUMBER OF TICKS
+* ISETALRM  SETS AN ALARM
+* IGETTIME  GET CURRENT TIME
+*
+*************************************************************
+*
+*************************************************************
+*
+* LDREG MACRO
+*
+* GENERALIZED LOAD REGISTER MACRO.  IT WILL ISSUE THE CORRECT
+* INSTRUCTION FOR LOADING A REGISTER (E.G. MOV VERSUS LI).
+*
+* USAGE:
+*      LDREG  REG, VALUE
+*
+*           REG   REGISTER TO BE LOADED
+*           VALUE VALUE TO BE LOADED INTO REGISTER
+*
+*************************************************************
+*
+LDREG   $MACRO  RG, VL
+        $IF RG.A&$PCALL=0
+        ERROR MISSING REGISTER ARGUMENT
+        $EXIT
+        $ENDIF
+        $IF VL.A&$PCALL=0
+        ERROR MISSING VALUE ARGUMENT
+        $EXIT
+        $ENDIF
+        $IF VL.A&$PLIT                LITERAL (ASM990 EXTENSION)
+        MOV     :VL.S:, :RG.S:
+        $EXIT
+        $ENDIF
+        $IF VL.A&$PNDX                @LABEL(RX)
+        MOV     :VL.S:, :RG.S:
+        $EXIT
+        $ENDIF
+        $IF VL.A&$PATO                 *RX+
+        MOV     :VL.S:, :RG.S:
+        $EXIT
+        $ENDIF
+        $IF VL.A&$PIND                *RX
+        MOV     :VL.S:, :RG.S:
+        $EXIT
+        $ENDIF
+        $IF VL.A&$PSYM                @LABEL
+        MOV     :VL.S:, :RG.S:
+        $EXIT
+        $ENDIF
+        $IF VL.SA&$REG                RX (ASM990 EXTENSION)
+        MOV     :VL.S:, :RG.S:
+        $EXIT
+        $ENDIF
+        LI      :RG.S:, :VL.S:           LABEL OR VALUE
+        $END   LDREG
+*
+*************************************************************
+*
+* DEFINE THE XOPS
+*
+*************************************************************
+*
+        DXOP    PANC, XOPANC
+        DXOP    SERL, XOPSER
+        DXOP    CONS, XOPCON
+        DXOP    TIMR, XOPTMR
+        DXOP    SVEC, XOPSVC
+*
+*************************************************************
+*
+* IPANIC MACRO
+*
+* INSERTS AN XOP THAT WILL CAUSE THE PANIC ROUTINE TO
+* BE INVOKED.
+*
+* USAGE:
+*      IPANIC STRING-ADDRESS
+*
+*      STRING-ADDRESS IS THE ADDRESS OF THE STRING THAT WILL
+*      BE OUTPUT AS PART OF THE PANIC OUTPUT.
+*
+*************************************************************
+*
+IPANIC  $MACRO  PS
+        PANC    R0
+        DATA   :PS.S:
+        $END   IPANIC
+*
+*************************************************************
+*
+* IGETINTV MACRO
+*
+* RETURNS THE CONTENTS OF THE SPECIFIED INTERRUPT VECTOR.
+*
+* USAGE:
+*      IGETINTV VECTOR
+*
+* INPUT:
+*      VECTOR  THE VECTOR NUMBER OF THE INTERRUPT VECTOR TO BE
+*              RETURNED.
+*
+* OUTPUT:
+*      R0   0 INDICATES SUCCESS
+*           FFFF INDICATES ERROR
+*      R1   VALUE IN THE SPECIFIED VECTOR
+*
+* NOTE: THE MACRO USES R3 AS AN ARGUMENT TO THE XOP INSTRUCTION
+* TO INDICATE WHICH SUB-FUNCTION SHOULD BE INVOKED.
+*
+*************************************************************
+*
+IGETINTV $MACRO VC
+        $IF VC.A&$PCALL=0
+        ERROR MISSING VECTOR ARGUMENT
+        $EXIT
+        $ENDIF
+        LDREG   R3, :VC.S:
+        ORI     R3, VECTYPI*256
+        CLR     R0
+        SVEC   *R3
+        $END   IGETINTV
+*
+*************************************************************
+*
+* ISETINTV MACRO
+*
+* SETS INTERRUPT VECTOR WITH SPECIFIED VALUE
+*
+* USAGE:
+*      ISETINTV VECTOR, [VALUE]
+*
+* INPUT:
+*      VECTOR  THE VECTOR NUMBER OF THE INTERRUPT VECTOR TO BE
+*              RETURNED.
+*      VALUE   THE VALUE TO BE PLACED IN THE VECTOR.  THIS CANNOT
+*              BE 0. IF VALUE IS NOT SPECIFIED, IT IS ASSUMED THAT
+*              THE VALUE IS CONTAINED IN R0.
+*
+* OUTPUT:
+*      R0   0 INDICATES SUCCESS
+*           FFFF INDICATES ERROR
+*      R1   PREVIOUS VALUE IN THE SPECIFIED VECTOR
+*
+* NOTE: THE MACRO USES R3 AS AN ARGUMENT TO THE XOP INSTRUCTION
+* TO INDICATE WHICH SUB-FUNCTION SHOULD BE INVOKED.
+*
+*************************************************************
+*
+ISETINTV $MACRO VC, VL
+       $IF VC.A&$PCALL=0
+       ERROR MISSING VECTOR ARGUMENT
+       $EXIT
+       $ENDIF
+       LDREG  R3, :VC.S:
+       ORI    R3, VECTYPI*256
+       $IF VL.A&$PCALL
+       LDREG  R0, :VL.S:
+       $ENDIF
+       SVEC   *R3
+       $END   ISETINTV
+*
+*************************************************************
+*
+* IGETXOPV MACRO
+*
+* RETURNS THE CONTENTS OF THE SPECIFIED XOP VECTOR.
+*
+* USAGE:
+*      IGETXOPV VECTOR
+*
+* INPUT:
+*      VECTOR  THE VECTOR NUMBER OF THE XOP VECTOR TO BE
+*              RETURNED.
+*
+* OUTPUT:
+*      R0   0 INDICATES SUCCESS
+*           FFFF INDICATES ERROR
+*      R1   VALUE IN THE SPECIFIED VECTOR
+*
+* NOTE: THE MACRO USES R3 AS AN ARGUMENT TO THE XOP INSTRUCTION
+* TO INDICATE WHICH SUB-FUNCTION SHOULD BE INVOKED.
+*
+*************************************************************
+*
+IGETXOPV $MACRO VC
+       $IF VC.A&$PCALL=0
+       ERROR MISSING VECTOR ARGUMENT
+       $EXIT
+       $ENDIF
+       LDREG  R3, :VC.S:
+       ORI    R3, VECTYPX*256
+       CLR    R0
+       SVEC   *R3
+       $END   IGETXOPV
+*
+*************************************************************
+*
+* ISETXOPV MACRO
+*
+* SETS XOP VECTOR WITH SPECIFIED VALUE
+*
+* USAGE:
+*      ISETXOPV VECTOR, [VALUE]
+*
+* INPUT:
+*      VECTOR  THE VECTOR NUMBER OF THE XOP VECTOR TO BE SET.
+*      VALUE   THE VALUE TO BE PLACED IN THE VECTOR.  THIS CANNOT
+*              BE 0. IF VALUE IS NOT SPECIFIED, IT IS ASSUMED THAT
+*              THE VALUE IS CONTAINED IN R0.
+*
+* OUTPUT:
+*      R0   0 INDICATES SUCCESS
+*           FFFF INDICATES ERROR
+*      R1   PREVIOUS VALUE IN THE SPECIFIED VECTOR
+*
+* NOTE: THE MACRO USES R3 AS AN ARGUMENT TO THE XOP INSTRUCTION
+* TO INDICATE WHICH SUB-FUNCTION SHOULD BE INVOKED.
+*
+*************************************************************
+*
+ISETXOPV $MACRO VC, VL
+       $IF VC.A&$PCALL=0
+       ERROR MISSING VECTOR ARGUMENT
+       $EXIT
+       $ENDIF
+       LDREG  R3, :VC.S:
+       ORI    R3, VECTYPX*256
+       $IF VL.A&$PCALL
+       LDREG  R0, :VL.S:
+       $ENDIF
+       SVEC   *R3
+       $END   ISETXOPV
+*
+*************************************************************
+*
+* ISERBUAD MACRO
+*
+* SETS THE BAUD RATE OF THE INDICATED SERIAL PORT.
+* THE BAUD RATE VALUE WILL BE LOOKED UP IN A TABLE TO
+* OBTAIN THE DIVISOR VALUE.  IF THE SUPPLIED BAUD RATE
+* IS NOT IN THE TABLE, AN ERROR WILL BE RETURNED.
+*
+* USAGE:
+*      ISERBAUD [PORT], [BAUD]
+*
+* INPUT:
+*      PORT SERIAL PORT WHOSE BAUD RATE IS TO BE SET.
+*           IF PORT IS NOT SPECIFIED, IT IS ASSUMED THAT
+*           THE PORT NUMBER WILL BE CONTAINED IN R1.
+*      BAUD BAUD RATE TO BE SET.  IF BAUD IS NOT SPECIFIED,
+*           IT IS ASSUMED THAT R0 WILL CONTAIN THE VALUE.
+*
+* OUTPUT:
+*      R0   0 INDICATES SUCCESS
+*           FFFF INDICATES ERROR
+*
+* NOTE: THE MACRO USES R3 AS AN ARGUMENT TO THE XOP INSTRUCTION
+* TO INDICATE WHICH SUB-FUNCTION SHOULD BE INVOKED.
+*
+*************************************************************
+*
+ISERBAUD $MACRO PT, BD
+       LDREG  R1, PT
+       LDREG  R0, BD
+       LI     R3, 0
+       SERL   *R3
+       $END   ISERBAUD
+*
+*************************************************************
+*
+* ISEROUT MACRO
+*
+* WRITES A CHARACTER TO BE TRANSMITTED ON THE SERIAL PORT.
+* IF THE SERIAL PORT IS NOT ABLE TO TAKE THE CHARACTER,
+* THIS ROUTINE WILL WAIT UNTIL IT IS ABLE TO TAKE IT.
+*
+* USAGE:
+*      ISEROUT [PORT], [CH]
+*
+* INPUT:
+*      PORT SERIAL PORT TO WHICH CHARACTER WILL BE SENT.
+*           IF PORT IS NOT SPECIFIED, IT IS ASSUMED THAT
+*           THE PORT NUMBER WILL BE CONTAINED IN R1.
+*      CH   CHARACTER TO BE SEND.  LOCATED IN BITS 8-15.
+*           IF CH IS NOT SPECIFIED, IT IS ASSUMED THAT
+*           THE CHARACTER IS CONTAINED IN R0.
+*
+* NOTE: THE MACRO USES R3 AS AN ARGUMENT TO THE XOP INSTRUCTION
+* TO INDICATE WHICH SUB-FUNCTION SHOULD BE INVOKED.
+*
+*************************************************************
+*
+ISEROUT $MACRO PT, CH
+       $IF PT.A&$PCALL
+       LDREG  R1, :PT.S:
+       $ENDIF
+       $IF CH.A&$PCALL
+       LDREG  R0, :CH.S:
+       $ENDIF
+       LI     R3, 1
+       SERL   *R3
+       $END   ISEROUT
+*
+*************************************************************
+*
+* ISERGET MACRO
+*
+* WAITS UNTIL A CHARACTER IS PRESENT ON THE UART AND RETURNS
+* THAT CHARACTER.
+*
+* USAGE:
+*      ISEROUT [PORT]
+*
+* INPUT:
+*      PORT SERIAL PORT TO WHICH CHARACTER WILL BE RECEIVED FROM.
+*           IF PORT IS NOT SPECIFIED, IT IS ASSUMED THAT THE PORT
+*           NUMBER WILL BE CONTAINED IN R1.
+*
+* OUTPUT:
+*      R0   CHARACTER RECEIVED IF SUCCESSFUL.  LOCATED IN BITS
+*           8-15.
+*           FFFF IF THERE WAS AN ERROR RECEIVING THE CHARACTER.
+*
+* NOTE: THE MACRO USES R3 AS AN ARGUMENT TO THE XOP INSTRUCTION
+* TO INDICATE WHICH SUB-FUNCTION SHOULD BE INVOKED.
+*
+*************************************************************
+*
+ISERGET $MACRO PT
+       $IF PT.A&$PCALL
+       LDREG  R1, :PT.S:
+       $ENDIF
+       LI     R3, 2
+       SERL   *R3
+       $END   ISERGET
+*
+*************************************************************
+*
+* IOUTCH MACRO
+*
+* CAUSES A CHARACTER TO BE PRINTED ON THE CONSOLE.
+*
+* USAGE:
+*      IOUTCH [CH]
+*
+* INPUT:
+*      CH   THE CHARACTER (IN LOW ORDER 8 BITS) TO BE PRINTED
+*           ON THE CONSOLE.  IF CH IS NOT SPECIFIED, IT IS ASSUMED
+*           THAT R0 CONTAINS THE CHARACTER.
+*
+* NOTE: THE MACRO USES R3 AS AN ARGUMENT TO THE XOP INSTRUCTION
+* TO INDICATE WHICH SUB-FUNCTION SHOULD BE INVOKED.
+*
+*************************************************************
+*
+IOUTCH $MACRO CH
+       $IF CH.A&$PCALL
+       LDREG  R0, :CH.S:
+       $ENDIF
+       LI     R3, 0
+       CONS   *R3
+       $END   IOUTCH
+*
+*************************************************************
+*
+* IGETCH MACRO
+*
+* WAITS FOR A CHARACTER TO BE ENTERED ON THE CONSOLE.  THE
+* CHARACTER IS ECHOED ON THE CONSOLE PRIOR TO RETURN.
+*
+* USAGE:
+*      IGETCH
+*
+* OUTPUT:
+*      R0   CONTAINS THE CHARACTER (IN LOW ORDER 8 BITS) THAT
+*           WAS ENTERED ON THE CONSOLE.
+*           FFFF IF THERE WAS AN ERROR RECEIVING THE CHARACTER
+*
+* NOTE: THE MACRO USES R3 AS AN ARGUMENT TO THE XOP INSTRUCTION
+* TO INDICATE WHICH SUB-FUNCTION SHOULD BE INVOKED.
+*
+*************************************************************
+*
+IGETCH $MACRO
+       LI     R3, 1
+       CONS   *R3
+       $END   IGETCH
+*
+*************************************************************
+*
+* IGETCHNE MACRO
+*
+* WAITS FOR A CHARACTER TO BE ENTERED ON THE CONSOLE.  THE
+* CHARACTER IS NOT ECHOED ON THE CONSOLE PRIOR TO RETURN.
+*
+* USAGE:
+*      IGETCHNE
+*
+* OUTPUT:
+*      R0   CONTAINS THE CHARACTER (IN LOW ORDER 8 BITS) THAT
+*           WAS ENTERED ON THE CONSOLE
+*           FFFF IF THERE WAS AN ERROR RECEIVING THE CHARACTER
+*
+* NOTE: THE MACRO USES R3 AS AN ARGUMENT TO THE XOP INSTRUCTION
+* TO INDICATE WHICH SUB-FUNCTION SHOULD BE INVOKED.
+*
+*************************************************************
+*
+IGETCHNE $MACRO
+       LI     R3, 2
+       CONS   *R3
+       $END   IGETCHNE
+*
+*************************************************************
+*
+* IGETLINE MACRO
+*
+* WAITS FOR AN ENTIRE LINE TO BE ENTERED ON THE CONSOLE.  THE
+* LINE IS ECHOED AND LIMIED EDITING IS PERFORMED.  IT RETURNS
+* WHEN A CARRIAGE RETURN IS ENTERED.  THE ENTERED STRING WILL
+* BE TERMINATED BY A NUL CHARACTER.
+*
+* USAGE:
+*      IGETLINE [BUF], [LEN]
+*
+*      BUF  IS THE ADDRESS OF THE BUFFER WHERE THE CHARACTERS
+*           ARE TO BE PLACED.  IF BUF IS NOT SPECIFIED, IT IS
+*           ASSUMED THAT R0 CONTAINS THE ADDRESS OF THE BUFFER.
+*      LEN  IS THE LENGTH OF THE BUFFER.  IF LEN IS NOT SPECIFIED
+*           IT IS ASSUMED THAT R1 CONTAINS THE LENGTH OF THE
+*           BUFFER.
+*
+* OUTPUT:
+*      R0 CONTAINS THE CHARACTER (IN LOW ORDER 8 BITS) THAT
+*      WAS ENTERED ON THE CONSOLE
+*
+* NOTE: THE MACRO USES R3 AS AN ARGUMENT TO THE XOP INSTRUCTION
+* TO INDICATE WHICH SUB-FUNCTION SHOULD BE INVOKED.
+*
+*************************************************************
+*
+IGETLINE $MACRO BF, LN
+       $IF BF.A&$PCALL
+       LDREG  R0, :BF.S:
+       $ENDIF
+       $IF LN.A&$PCALL
+       LDREG  R1, :LN.S:
+       $ENDIF
+       LI     R3, 3
+       CONS   *R3
+       $END   IGETLINE
+*
+*************************************************************
+*
+* IOUTSTR MACRO
+*
+* OUTPUT A STRING TO THE CONSOLE.  THE STRING IS TERMINATED
+* BY A NUL CHARACTER.  A LF ( 0A ) WILL CAUSE BOTH CR ( 0D )
+* AND LF ( 0A ) CHARACTERS TO BE EMITTED.
+*
+* USAGE:
+*      IOUTSTR [STR]
+*
+*      STR  IS THE ADDRESS OF THE STRING TO BE OUTPUT.  IF
+*           STR IS NOT SPECIFIED, IT IS ASSUMED THAT R0 CONTAINS
+*           THE ADDRESS OF THE STRING TO BE OUTPUT.
+*
+* NOTE: THE MACRO USES R3 AS AN ARGUMENT TO THE XOP INSTRUCTION
+* TO INDICATE WHICH SUB-FUNCTION SHOULD BE INVOKED.
+*
+*************************************************************
+*
+IOUTSTR $MACRO ST
+       $IF ST.A&$PCALL
+       LDREG  R0, :ST.S:
+       $ENDIF
+       LI     R3, 4
+       CONS   *R3
+       $END   IOUTSTR
+*
+*************************************************************
+*
+* IOUTCRLF MACRO
+*
+* OUTPUT A CR/LF PAIR TO THE CONSOLE.
+*
+* USAGE:
+*      IOUTCRLF
+*
+*
+* NOTE: THE MACRO USES R3 AS AN ARGUMENT TO THE XOP INSTRUCTION
+* TO INDICATE WHICH SUB-FUNCTION SHOULD BE INVOKED.
+*
+*************************************************************
+*
+IOUTCRLF $MACRO
+       LI     R3, 5
+       CONS   *R3
+       $END   IOUTCRLF
+*
+*************************************************************
+*
+* IOUTWPS MACRO
+*
+* OUTPUT WP, PC AND ST REGISTERS
+*
+* USAGE:
+*      IOUTWPS [WP], [PC], [ST]
+*
+*      WP   WP VALUE TO BE OUTPUT.  IF WP IS NOT SPECIFIED,
+*           IT IS ASSUMED THAT R0 CONTAINS THE VALUE.
+*      PC   PC VALUE TO BE OUTPUT.  IF PC IS NOT SPECIFIED,
+*           IT IS ASSUMED THAT R1 CONTAINS THE VALUE.
+*      ST   ST VALUE TO BE OUTPUT.  IF ST IS NOT SPECIFIED,
+*           IT IS ASSUMED THAT R2 CONTAINS THE VALUE.
+*
+* NOTE: THE MACRO USES R3 AS AN ARGUMENT TO THE XOP INSTRUCTION
+* TO INDICATE WHICH SUB-FUNCTION SHOULD BE INVOKED.
+*
+*************************************************************
+*
+IOUTWPS $MACRO WP, PC, ST
+       $IF WP.A&$PCALL
+       LDREG  R0, :WP.S:
+       $ENDIF
+       $IF PC.A&$PCALL
+       LDREG  R1, :PC.S:
+       $ENDIF
+       $IF ST.A&$PCALL
+       LDREG  R2, :ST.S:
+       $ENDIF
+       LI     R3, 6
+       CONS   *R3
+       $END   IOUTWPS
+*
+*************************************************************
+*
+* IOUTREGS MACRO
+*
+* OUTPUT ALL OF THE REGISTERS
+*
+* USAGE:
+*      IOUTWPS [REGS]
+*
+*      REGS ADDRESS OF WORKSPACE WHOSE REGISTERS ARE TO BE
+*           OUTPUT.  IF REGS IS NOT SPECIFIED, IT IS ASSUMED
+*           THAT R0 CONTAINS THE ADDRESS OF THE WORKSPACE TO
+*           BE OUTPUT.
+*
+* NOTE: THE MACRO USES R3 AS AN ARGUMENT TO THE XOP INSTRUCTION
+* TO INDICATE WHICH SUB-FUNCTION SHOULD BE INVOKED.
+*
+*************************************************************
+*
+IOUTREGS $MACRO RG
+       $IF RG.A&$PCALL
+       LDREG  R0, :RG.S:
+       $ENDIF
+       LI     R3, 7
+       CONS   *R3
+       $END   IOUTREGS
+*
+*************************************************************
+*
+* IOUTHX1 MACRO
+*
+* OUTPUT A 1 DIGIT HEX NUMBER ON THE CONSOLE
+*
+* USAGE:
+*      IOUTHX1 [NUM]
+*
+* INPUT:
+*      NUM  NUMBER TO BE OUTPUT AS A HEX VALUE (VALUE IS IN
+*           BITS 12-15).  IF NUM IS NOT SPECIFIED, IT IS
+*           ASSUMED THAT THE NUMBER TO BE OUTPUT IS IN R0.
+*
+* NOTE: THE MACRO USES R3 AS AN ARGUMENT TO THE XOP INSTRUCTION
+* TO INDICATE WHICH SUB-FUNCTION SHOULD BE INVOKED.
+*
+*************************************************************
+*
+IOUTHX1 $MACRO NM
+       $IF NM.A&$PCALL
+       LDREG  R0, :NM.S:
+       $ENDIF
+       LI     R3, 8
+       CONS   *R3
+       $END   IOUTHX1
+*
+*************************************************************
+*
+* IOUTHX2 MACRO
+*
+* OUTPUT A 2 DIGIT HEX NUMBER ON THE CONSOLE
+*
+* USAGE:
+*      IOUTHX2 [NUM]
+*
+* INPUT:
+*      NUM  NUMBER TO BE OUTPUT AS A HEX VALUE (VALUE IS IN
+*           BITS 8-15).  IF NUM IS NOT SPECIFIED, IT IS
+*           ASSUMED THAT THE NUMBER TO BE OUTPUT IS IN R0.
+*
+* NOTE: THE MACRO USES R3 AS AN ARGUMENT TO THE XOP INSTRUCTION
+* TO INDICATE WHICH SUB-FUNCTION SHOULD BE INVOKED.
+*
+*************************************************************
+*
+IOUTHX2 $MACRO NM
+       $IF NM.A&$PCALL
+       LDREG  R0, :NM.S:
+       $ENDIF
+       LI     R3, 9
+       CONS   *R3
+       $END   IOUTHX2
+*
+*************************************************************
+*
+* IOUTHEX MACRO
+*
+* OUTPUT A 4 DIGIT HEX NUMBER ON THE CONSOLE
+*
+* USAGE:
+*      IOUTHEX [NUM]
+*
+* INPUT:
+*      NUM  NUMBER TO BE OUTPUT AS A HEX VALUE.  IF NUM IS NOT
+*           SPECIFIED, IT IS ASSUMED THAT THE NUMBER TO BE OUTPUT
+*           IS IN R0.
+*
+* NOTE: THE MACRO USES R3 AS AN ARGUMENT TO THE XOP INSTRUCTION
+* TO INDICATE WHICH SUB-FUNCTION SHOULD BE INVOKED.
+*
+*************************************************************
+*
+IOUTHEX $MACRO NM
+       $IF NM.A&$PCALL
+       LDREG  R0, :NM.S:
+       $ENDIF
+       LI     R3, 10
+       CONS   *R3
+       $END   IOUTHX2
+*
+*************************************************************
+*
+* ISLEEP MACRO
+*
+* SLEEP FOR A SPECIFIED PERIOD
+*
+* WAITS UNTIL THE SPECIFIED NUMBER OF TICKS HAS OCCURRED.
+* IT WILL CHECK THE NUMBER OF TICKS REMAINING IN THE SLEEP
+* TIMER AND WILL ONLY RETURN ONCE THE REMAINING TICKS REACHES
+* 0.
+*
+* IF THE TICKS TO SLEEP SPECIFIED IS 0, ANY PREVIOUS SLEEP WILL
+* BE CANCELLED AND ROUTINE WILL RETURN IMMEDIATELY.
+*
+* USAGE:
+*      ISLEEP [TICKS]
+*
+* INPUT:
+*      TICKS NUMBER OF TICKS TO SLEEP FOR.  IF TICKS IS NOT
+*           SPECIFIED, IT IS ASSUMED THAT THE NUMBER OF TICKS
+*           IS IN R0.
+*
+* NOTE: THE MACRO USES R3 AS AN ARGUMENT TO THE XOP INSTRUCTION
+* TO INDICATE WHICH SUB-FUNCTION SHOULD BE INVOKED.
+*
+*************************************************************
+*
+ISLEEP $MACRO TK
+       $IF TK.A&$PCALL
+       LDREG  R0, :TK.S:
+       $ENDIF
+       LI     R3, 0
+       TIMR   *R3
+       $END   ISLEEP
+*
+*************************************************************
+*
+* ISETALRM MACRO
+*
+* SET AN ALARM
+*
+* SETS UP AN ALARM TO BE CALLED WHEN THE SPECIFIED NUMBER
+* OF TICKS HAS ELAPSED.
+*
+* IF THE TICKS SPECIFIED FOR THE ALARM IS 0, THEN A PREVIOUSLY
+* SET ALARM WILL BE CANCELLED.
+*
+* USAGE:
+*      ISETALRM [TICKS], [WP], [PC]
+*
+* INPUT:
+*      TICKS NUMBER OF TICKS TO BEFORE ALARM HANDLER IS CALLED.
+*           IF TICKS IS NOT SPECIFIED, IT IS ASSUMED THAT THE
+*           NUMBER OF TICKS IS IN R0.
+*      WP   WORKSPACE POINTER TO BE USED FOR THE ALARM HANDLER.
+*           IF WP IS NOT SPECIFIED, IT IS ASSUMED THAT THE
+*           WORKSPACE POINTER IS IN R1.
+*      PC   PC OF THE ALARM HANDLER.  IF PC IS NOT SPECIFIED, IT
+*           IS ASSUMED THAT THE PC IS IN R2.
+*
+* NOTE: THE MACRO USES R3 AS AN ARGUMENT TO THE XOP INSTRUCTION
+* TO INDICATE WHICH SUB-FUNCTION SHOULD BE INVOKED.
+*
+*************************************************************
+*
+ISETALRM $MACRO TK, WP, PC
+       $IF TK.A&$PCALL
+       LDREG  R0, :TK.S:
+       $ENDIF
+       $IF WP.A&$PCALL
+       LDREG  R1, :WP.S:
+       $ENDIF
+       $IF PC.A&$PCALL
+       LDREG  R2, :PC.S:
+       $ENDIF
+       LI     R3, 1
+       TIMR   *R3
+       $END   ISETALRM
+*
+*************************************************************
+*
+* IGETTIME MACRO
+*
+* GET CURRENT TIME
+*
+* RETURNS THE CURRENT TIME IN TICKS SINCE BOOT.  THIS IS A
+* 32 BIT VALUE.
+*
+* USAGE:
+*      IGETTIME
+*
+* OUTPUT:
+*      R0   LEAST SIGNIFICANT WORD OF TIME
+*      R1   MOST SIGNIFICANT WORD OF TIME
+*
+* NOTE: THE MACRO USES R3 AS AN ARGUMENT TO THE XOP INSTRUCTION
+* TO INDICATE WHICH SUB-FUNCTION SHOULD BE INVOKED.
+*
+*************************************************************
+*
+IGETTIME $MACRO
+       LI     R3, 2
+       TIMR   *R3
+       $END   IGETTIME
+*
+        LIST
